@@ -1,67 +1,68 @@
-# crisium as a PRT sentinel: the machine-emulator release package (the cartesi Lua modules and the
-# cartesi-machine binaries), crisium from the emulator's doc/recipes, the anomaly handler in handler/,
-# and Dave's contract artifacts. The application's template is not in the image: the entrypoint
-# downloads it from TEMPLATE_URL and checks it against the application's getTemplateHash().
+# crisium as a PRT sentinel, with the anomaly handler in handler/ and the checks that run next to it.
+#
+# crisium comes from the ./crisium submodule (cartesi/crisium), installed with its own `make install`: the
+# crisium command, its Lua modules and the ABIs of Dave's contracts. The machine-emulator release it runs on
+# is the one crisium/dependencies.lock pins, installed from the release's Debian package with its SHA-256
+# checked. Nothing here repeats those versions: to move to another set, move the submodule.
+#
+# The application's template is not in the image: the entrypoint downloads it from TEMPLATE_URL and crisium
+# checks it against the application's getTemplateHash().
 ARG DEBIAN=debian:trixie-slim
-FROM ${DEBIAN}
 
+# crisium staged under /stage/usr, and the emulator package its lock pins.
+FROM ${DEBIAN} AS crisium
 ARG TARGETARCH
-# The emulator package must be the release the recipes in ./machine-emulator come from.
-ARG EMULATOR_VERSION=v0.23.0
-ARG EMULATOR_SHA256_amd64=6d63f3094228694e2cf01d60e0a96e2f9d1fb8b4f152548f89a8a5646d4b75ca
-ARG EMULATOR_SHA256_arm64=134fe1b96896e27ed93b74251e6bb0942e19e2b54b9681da13ad696fc5f004b6
-# Dave's contract artifacts give crisium the ABIs. Set DAVE_ARTIFACTS_SHA256 to "" to skip the check
-# when building another DAVE_VERSION.
-ARG DAVE_VERSION=v3.0.0-alpha.8-test1
-ARG DAVE_ARTIFACTS_SHA256=f83e5f09a69feff8c767ecd5be2e19db34fe998228aac989cba6a32a611ef5c3
-
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl tini lua5.4 lua-dkjson lua-socket python3 \
+    && apt-get install -y --no-install-recommends ca-certificates curl make \
     && rm -rf /var/lib/apt/lists/*
-
+COPY crisium/Makefile crisium/dependencies.lock /src/
+COPY crisium/src /src/src
+COPY crisium/tools /src/tools
+COPY crisium/contracts/dave /src/contracts/dave
+WORKDIR /src
 RUN set -eu; \
-    case "${TARGETARCH}" in amd64) sha="${EMULATOR_SHA256_amd64}" ;; arm64) sha="${EMULATOR_SHA256_arm64}" ;; \
+    make install DESTDIR=/stage PREFIX=/usr; \
+    lock() { sed -n "s/^$1?=//p" dependencies.lock; }; \
+    tag=$(lock MACHINE_EMULATOR_TAG); \
+    case "${TARGETARCH}" in \
+        amd64) sha=$(lock MACHINE_EMULATOR_DEB_AMD64_SHA256) ;; \
+        arm64) sha=$(lock MACHINE_EMULATOR_DEB_ARM64_SHA256) ;; \
         *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; esac; \
-    curl -fsSL -o /tmp/machine-emulator.deb \
-        "https://github.com/cartesi/machine-emulator/releases/download/${EMULATOR_VERSION}/machine-emulator_${TARGETARCH}.deb"; \
-    if [ "${EMULATOR_VERSION}" = "v0.23.0" ]; then echo "${sha}  /tmp/machine-emulator.deb" | sha256sum -c -; fi; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends /tmp/machine-emulator.deb; \
-    rm -rf /var/lib/apt/lists/* /tmp/machine-emulator.deb; \
-    cartesi-machine --version | head -1
+    [ -n "$tag" ] && [ -n "$sha" ] || { echo "dependencies.lock names no emulator package" >&2; exit 1; }; \
+    curl -fsSL -o /machine-emulator.deb \
+        "https://github.com/cartesi/machine-emulator/releases/download/${tag}/machine-emulator_${TARGETARCH}.deb"; \
+    echo "${sha}  /machine-emulator.deb" | sha256sum -c -; \
+    mkdir -p /stage/usr/share/watchdog-stack; \
+    printf 'CRISIUM_VERSION=%s\nEMULATOR_VERSION=%s\nDAVE_VERSION=%s\n' \
+        "$(make -s version)" "$tag" "$(lock DAVE_TAG)" > /stage/usr/share/watchdog-stack/versions; \
+    cat /stage/usr/share/watchdog-stack/versions
 
-RUN set -eu; \
-    version="${DAVE_VERSION#v}"; \
-    curl -fsSL -o /tmp/dave.tar.gz \
-        "https://github.com/cartesi/dave/releases/download/${DAVE_VERSION}/cartesi-rollups-prt-${version}-contract-artifacts.tar.gz"; \
-    if [ -n "${DAVE_ARTIFACTS_SHA256}" ]; then echo "${DAVE_ARTIFACTS_SHA256}  /tmp/dave.tar.gz" | sha256sum -c -; fi; \
-    mkdir -p /opt/dave; \
-    tar -xzf /tmp/dave.tar.gz -C /opt/dave; \
-    rm /tmp/dave.tar.gz; \
-    # crisium loads the Application and InputBox artifacts; some Dave releases ship only their interfaces.
-    out=/opt/dave/cartesi-rollups/contracts/out; \
-    for name in Application InputBox; do \
-        if [ ! -f "${out}/${name}.sol/${name}.json" ]; then \
-            mkdir -p "${out}/${name}.sol"; \
-            cp "${out}/I${name}.sol/I${name}.json" "${out}/${name}.sol/${name}.json"; \
-            echo "using I${name}.json as ${name}.json"; \
-        fi; \
-    done
+FROM ${DEBIAN}
+# The commit of the crisium submodule: the build cannot read it from the context, which has no .git.
+ARG CRISIUM_COMMIT=unknown
 
-COPY machine-emulator/doc/recipes/*.lua /opt/crisium/recipes/
-COPY handler/crisium_alerts.lua /opt/crisium/handler/
-COPY sentinel/ /opt/crisium/sentinel/
+RUN --mount=type=bind,from=crisium,source=/machine-emulator.deb,target=/tmp/machine-emulator.deb \
+    apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates curl tini lua5.4 lua-dkjson lua-socket python3 /tmp/machine-emulator.deb \
+    && rm -rf /var/lib/apt/lists/* \
+    && cartesi-machine --version | head -1
 
-ENV LUA_PATH="/opt/crisium/sentinel/?.lua;/opt/crisium/recipes/?.lua;/opt/crisium/handler/?.lua;;" \
-    EMULATOR_VERSION=${EMULATOR_VERSION} \
-    DAVE_VERSION=${DAVE_VERSION} \
-    DAVE_DIR=/opt/dave \
+COPY --from=crisium /stage/usr/ /usr/
+COPY handler/crisium_alerts.lua /opt/watchdog-stack/handler/
+COPY sentinel/ /opt/watchdog-stack/sentinel/
+
+# The crisium command puts its own modules first in LUA_PATH_5_4 and keeps what is already there, so the
+# handler is found by crisium (--anomaly-handler) and by emit.lua alike.
+ENV LUA_PATH_5_4="/opt/watchdog-stack/handler/?.lua;/opt/watchdog-stack/sentinel/?.lua;;" \
+    CRISIUM_COMMIT=${CRISIUM_COMMIT} \
     DATA_DIR=/data
 
 RUN useradd --system --create-home --home-dir /home/sentinel sentinel \
     && mkdir -p /data && chown sentinel:sentinel /data \
-    && chmod +x /opt/crisium/sentinel/entrypoint.sh /opt/crisium/sentinel/healthcheck.sh
+    && chmod +x /opt/watchdog-stack/sentinel/entrypoint.sh /opt/watchdog-stack/sentinel/healthcheck.sh \
+    && crisium --version
 USER sentinel
 VOLUME /data
-HEALTHCHECK --interval=60s --timeout=10s --start-period=30m --retries=3 CMD ["/opt/crisium/sentinel/healthcheck.sh"]
-ENTRYPOINT ["tini", "--", "/opt/crisium/sentinel/entrypoint.sh"]
+HEALTHCHECK --interval=60s --timeout=10s --start-period=30m --retries=3 CMD ["/opt/watchdog-stack/sentinel/healthcheck.sh"]
+ENTRYPOINT ["tini", "--", "/opt/watchdog-stack/sentinel/entrypoint.sh"]

@@ -1,5 +1,5 @@
--- crisium_alerts: an --anomaly-handler module for crisium (machine-emulator v0.23.0,
--- doc/recipes/crisium.lua). crisium calls the function this module returns with (kind, message)
+-- crisium_alerts: an --anomaly-handler module for crisium (cartesi/crisium). crisium calls the function
+-- this module returns with (kind, message)
 -- for every anomaly, synchronously, inside a pass, so it must return quickly. This handler:
 --
 --   1. classifies the anomaly (severity, recipients, a summary and a suggested action);
@@ -58,7 +58,7 @@ local DEFENDERS = { "defenders on-call (sling operator)" }
 local EMULATOR = { "operator on-call", "emulator team" }
 local SELF = { "crisium operator" }
 
--- Every kind in prt-lua-bridge.md's anomaly table (machine-emulator v0.23.0).
+-- Every kind in the anomaly table of crisium's doc/design.md.
 -- foreclosure: the anomaly can end in a foreclosure decision, so the alarm is never signable alone.
 local KINDS = {
     staged_tournament_result_mismatch = {

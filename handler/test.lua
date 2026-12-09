@@ -9,7 +9,7 @@ local H1 = "0x" .. string.rep("a", 64)
 local H2 = "0x" .. string.rep("b", 64)
 local T = "0x" .. string.rep("1", 40)
 
--- Messages in the formats prt-bridge.lua and prt.lua use (machine-emulator v0.23.0).
+-- Messages in the formats crisium uses (bridge.lua and player.lua).
 local cases = {
     { "staged_tournament_result_mismatch",
         string.format("at epoch 3: staged state %s, outputs %s; local state %s, outputs %s", H1, H1, H2, H2),
