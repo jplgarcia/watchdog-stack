@@ -102,7 +102,7 @@ set -- --rpc="$crisium_rpc" --application="$APPLICATION" --state="$state" --chec
 # Checks crisium does not make (sentinel/chainwatch.py): its RPC's head age, a second RPC, the defenders'
 # balances. Same handler, same log and webhook. CHAIN_WATCH=0 turns it off.
 if [ "${CHAIN_WATCH:-1}" != 0 ]; then
-    export CHAIN_RPC="$crisium_rpc" CHAINWATCH_STATUS="$DATA_DIR/chainwatch.status"
+    export CHAIN_RPC="$crisium_rpc" CHAIN_RPC_NAME="$provider" CHAINWATCH_STATUS="$DATA_DIR/chainwatch.status"
     python3 "$SENTINEL/chainwatch.py" --check || fail "chainwatch: bad configuration"
     python3 "$SENTINEL/chainwatch.py" &
 fi

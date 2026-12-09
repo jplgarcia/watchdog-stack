@@ -16,7 +16,8 @@ Alarms go through the same handler as crisium's (crisium_alerts.lua, through emi
 same webhook. A condition is reported when it starts and again every CHAINWATCH_REPEAT_SECONDS while it
 lasts. RPC URLs often carry an API key: they are never logged; messages name the host only.
 
-Environment: CHAIN_RPC (the URL crisium uses; set by the entrypoint), APPLICATION, RPC_URL_2,
+Environment: CHAIN_RPC (the URL crisium uses; set by the entrypoint), CHAIN_RPC_NAME (the provider's host,
+for the messages; default: CHAIN_RPC's host), APPLICATION, RPC_URL_2,
 WATCH_INTERVAL (30), RPC_MAX_HEAD_AGE (120; 0 disables), RPC_MAX_LAG (5), SIGNER_ADDRESS (comma
 separated), SIGNER_GAS_RESERVE (20000000), SIGNER_MIN_BALANCE (ETH; replaces the bond-based limit),
 CHAINWATCH_REPEAT_SECONDS (CRISIUM_ALERTS_DEDUPE_SECONDS, else 600), CHAINWATCH_EMIT (emit command),
@@ -96,6 +97,8 @@ def gwei(wei):
 class Watch:
     def __init__(self):
         self.rpc = os.environ["CHAIN_RPC"]
+        # With an https:// provider CHAIN_RPC is the local proxy: alarms name the provider instead.
+        self.rpc_name = os.environ.get("CHAIN_RPC_NAME", "").strip() or host(self.rpc)
         self.rpc2 = os.environ.get("RPC_URL_2", "").strip() or None
         self.app = os.environ.get("APPLICATION", "").strip()
         self.interval = env_int("WATCH_INTERVAL", 30)
@@ -140,7 +143,7 @@ class Watch:
         except RPCError as e:
             self.failures += 1
             self.condition("unreachable", "rpc_unreachable", self.failures >= 2,
-                           f"crisium's RPC ({host(self.rpc)}) gave no answer to {self.failures} polls in a row: {e}",
+                           f"crisium's RPC ({self.rpc_name}) gave no answer to {self.failures} polls in a row: {e}",
                            "it answers again")
             return
         self.failures = 0
@@ -162,13 +165,13 @@ class Watch:
                     note = (f"; the second source is at block {n2} too: the chain itself is not producing blocks, "
                             "or this host's clock is off")
             self.condition("stale", "rpc_stale", age > self.max_age,
-                           f"at block {n}: crisium's RPC ({host(self.rpc)}) serves a head {age} s old "
+                           f"at block {n}: crisium's RPC ({self.rpc_name}) serves a head {age} s old "
                            f"(limit {self.max_age} s){note}",
                            f"at block {n}, head {age} s old")
         if second and self.max_lag >= 0:
             n2 = second[0]
             self.condition("behind", "rpc_behind", n2 - n > self.max_lag,
-                           f"at block {n}: crisium's RPC ({host(self.rpc)}) is {n2 - n} blocks behind the second "
+                           f"at block {n}: crisium's RPC ({self.rpc_name}) is {n2 - n} blocks behind the second "
                            f"source ({host(self.rpc2)}, block {n2}; limit {self.max_lag})",
                            f"at block {n}, second source at block {n2}")
 
@@ -211,7 +214,7 @@ class Watch:
             log(f"signer check skipped: {e}")
 
     def run(self):
-        parts = [f"RPC {host(self.rpc)}", f"head age limit {self.max_age} s" if self.max_age else "head age off"]
+        parts = [f"RPC {self.rpc_name}", f"head age limit {self.max_age} s" if self.max_age else "head age off"]
         if self.rpc2:
             parts.append(f"second source {host(self.rpc2)}, lag limit {self.max_lag}")
         if self.signers:

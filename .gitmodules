@@ -1,4 +1,4 @@
 [submodule "crisium"]
 	path = crisium
 	url = https://github.com/cartesi/crisium.git
-	branch = feature/split-crisium-squashed
+	branch = main

@@ -28,6 +28,8 @@ Image: {image}
 
 1. Copy .env.example to .env and fill in RPC_URL, APPLICATION and TEMPLATE_URL (and the webhook, if
    alerts should reach Discord or Slack). .env holds secrets: keep it out of any repository.
+   For a template tarball that is not published, put it in ./template next to compose.yaml and set
+   TEMPLATE_URL=file:///template/<file>.tar.gz. On Ethereum and Sepolia set POLL_INTERVAL=12.
 2. Start it:
 
        docker compose up -d

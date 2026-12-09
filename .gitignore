@@ -1,3 +1,5 @@
 .env
 *.env
 !.env.example
+template/
+__pycache__/
