@@ -16,6 +16,7 @@ H=$(cd "$(dirname "$0")/.." && pwd)
 LUA=${LUA:-$(command -v lua5.4 || command -v lua)}
 T=$(mktemp -d); A=48761; P=48762
 RPC=http://127.0.0.1:$A
+# shellcheck disable=SC2046 # the job list is a list
 cleanup() { kill $(jobs -p) 2>/dev/null || true; rm -rf "$T"; }
 trap cleanup EXIT
 MN="test test test test test test test test test test test junk"
@@ -41,7 +42,6 @@ export CHAIN_RPC=http://127.0.0.1:$P RPC_URL_2=$RPC APPLICATION=$APP SIGNER_ADDR
   CRISIUM_ALERTS_LOG="$T/alerts.jsonl" CRISIUM_ALERTS_DEDUPE_SECONDS=0
 touch "$T/alerts.jsonl"
 python3 "$H/sentinel/chainwatch.py" 2> "$T/chainwatch.log" &
-WATCH=$!
 
 kinds() { python3 -c "import json,sys;print(' '.join(json.loads(l)['kind'] for l in open(sys.argv[1])))" "$T/alerts.jsonl"; }
 wait_for() {  # wait_for PATTERN SECONDS: until the alarm log's kinds match PATTERN

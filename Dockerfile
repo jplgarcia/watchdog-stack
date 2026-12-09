@@ -40,6 +40,8 @@ RUN set -eu; \
 FROM ${DEBIAN}
 # The commit of the crisium submodule: the build cannot read it from the context, which has no .git.
 ARG CRISIUM_COMMIT=unknown
+# This repository's release, v1.2.3 in a released image.
+ARG WATCHDOG_STACK_VERSION=dev
 
 RUN --mount=type=bind,from=crisium,source=/machine-emulator.deb,target=/tmp/machine-emulator.deb \
     apt-get update \
@@ -56,6 +58,7 @@ COPY sentinel/ /opt/watchdog-stack/sentinel/
 # handler is found by crisium (--anomaly-handler) and by emit.lua alike.
 ENV LUA_PATH_5_4="/opt/watchdog-stack/handler/?.lua;/opt/watchdog-stack/sentinel/?.lua;;" \
     CRISIUM_COMMIT=${CRISIUM_COMMIT} \
+    WATCHDOG_STACK_VERSION=${WATCHDOG_STACK_VERSION} \
     DATA_DIR=/data
 
 RUN useradd --system --create-home --home-dir /home/sentinel sentinel \

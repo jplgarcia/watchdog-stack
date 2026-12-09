@@ -1,0 +1,92 @@
+# Checks the scripts and the handler, then builds the image on amd64 and arm64 and runs it as a sentinel
+# against a local chain (test/e2e-test.sh). The release workflow calls this one before it publishes.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The foundry release Dave's anvil state is made with (the version in its archive's name).
+  FOUNDRY_VERSION: v1.5.1
+
+jobs:
+  checks:
+    name: Scripts, handler and chainwatch
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Install lua5.4 and shellcheck
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.4 shellcheck
+
+      - name: Check the shell and Python scripts
+        run: |
+          shellcheck --severity=warning sentinel/*.sh handler/test.sh test/*.sh
+          python3 -m py_compile sentinel/*.py test/*.py deploy/*.py
+
+      - name: Test the handler
+        run: sh handler/test.sh
+
+      - name: Make and check the deploy bundle
+        run: |
+          image=ghcr.io/${{ github.repository }}@sha256:$(printf '0%.0s' $(seq 64))
+          bundle=$(python3 deploy/bundle.py v0.0.0-ci "$image" "$RUNNER_TEMP/bundle")
+          tar -xzf "$bundle" -C "$RUNNER_TEMP/bundle"
+          cd "$RUNNER_TEMP/bundle/watchdog-stack-v0.0.0-ci-deploy"
+          cp .env.example .env
+          docker compose config -q
+          grep -q "image: $image" compose.yaml
+
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - name: Download Dave's anvil state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh test/fetch-dave-devnet.sh "$RUNNER_TEMP/devnet"
+
+      - name: Test chainwatch
+        run: |
+          FACTORY=$(cat "$RUNNER_TEMP/devnet/deployments/31337/DaveAppFactory.txt") \
+              bash test/chainwatch-test.sh "$RUNNER_TEMP/devnet/state.json"
+
+  image:
+    name: Image (${{ matrix.platform.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Build the image
+        run: sh test/build-image.sh watchdog-stack:ci
+
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - name: Download Dave's anvil state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh test/fetch-dave-devnet.sh "$RUNNER_TEMP/devnet"
+
+      - name: Run the image as a sentinel against a local chain
+        run: bash test/e2e-test.sh watchdog-stack:ci "$RUNNER_TEMP/devnet"
