@@ -8,8 +8,9 @@
 #   2. deploys an application for that template through the DaveAppFactory, and serves the template;
 #   3. the sentinel starts: preflight, epoch-0 checkpoint from the template, healthy;
 #   4. three inputs are processed in epoch 1;
-#   5. nobody joins epoch 0's tournament: unjoined_claim reaches alerts.jsonl through the handler;
-#   6. a second application names another template hash: the sentinel stops and says so.
+#   5. a restart resumes: the template is not downloaded again and the inputs are still there;
+#   6. nobody joins epoch 0's tournament: unjoined_claim reaches alerts.jsonl through the handler;
+#   7. a second application names another template hash: the sentinel stops and says so.
 set -euo pipefail
 IMAGE=${1:?usage: e2e-test.sh IMAGE DEVNET_DIR}
 DEVNET=$(cd "${2:?usage: e2e-test.sh IMAGE DEVNET_DIR}" && pwd)
@@ -105,6 +106,17 @@ three_inputs() {
 }
 wait_for 180 three_inputs || fail "epoch 1 does not show three inputs"
 echo "ok: three inputs processed in epoch 1"
+
+echo "== restart"
+docker restart "$NAME" >/dev/null
+# count_logs TEXT: how many log lines have the text.
+count_logs() { docker logs "$NAME" 2>&1 | grep -cF -- "$1" || true; }
+restarted() { [ "$(count_logs "starting crisium")" -ge 2 ]; }
+wait_for 120 restarted || fail "crisium did not start again after the restart"
+[ "$(count_logs "downloading the template")" = 1 ] || fail "the template was downloaded again after the restart"
+wait_for 120 three_inputs || fail "epoch 1 lost its inputs across the restart"
+wait_for 120 docker exec "$NAME" /opt/watchdog-stack/sentinel/healthcheck.sh || fail "not healthy after the restart"
+echo "ok: resumed after a restart, with the same template and inputs"
 
 echo "== nobody joins"
 alarm() { docker exec "$NAME" grep -q '"kind":"unjoined_claim"' /data/alerts.jsonl; }
