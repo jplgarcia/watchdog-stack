@@ -1,0 +1,164 @@
+# A tag vX.Y.Z on main makes a release:
+#   1. the CI workflow runs on the tagged commit;
+#   2. each architecture builds the image, runs it as a sentinel against a local chain, and pushes that same
+#      image to ghcr.io/<owner>/<repo>:<tag>-<arch>;
+#   3. the two become one multi-architecture image at :<tag> (and :latest, unless the tag has a suffix such
+#      as -rc.1), with build provenance attested;
+#   4. a GitHub release gets the deploy bundle (deploy/bundle.py), with the image pinned by digest, and
+#      notes that list the set the image carries.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+  FOUNDRY_VERSION: v1.5.1
+
+jobs:
+  gate:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: The tag is a version and its commit is on main
+        run: |
+          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
+              || { echo "::error::$TAG is not vMAJOR.MINOR.PATCH[-suffix]"; exit 1; }
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+              || { echo "::error::$TAG is not on main"; exit 1; }
+
+  ci:
+    name: CI
+    needs: gate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  image:
+    name: Build, test and push (${{ matrix.platform.arch }})
+    needs: gate
+    strategy:
+      matrix:
+        platform:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Build the image
+        run: sh test/build-image.sh "$IMAGE:$TAG-${{ matrix.platform.arch }}" "$TAG"
+
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - name: Download Dave's anvil state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh test/fetch-dave-devnet.sh "$RUNNER_TEMP/devnet"
+
+      - name: Run the image as a sentinel against a local chain
+        run: bash test/e2e-test.sh "$IMAGE:$TAG-${{ matrix.platform.arch }}" "$RUNNER_TEMP/devnet"
+
+      - name: Push the image that was tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$TAG-${{ matrix.platform.arch }}"
+
+  publish:
+    name: Publish the release
+    needs: [ci, image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Join the two architectures in one image
+        id: manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          tags="-t $IMAGE:$TAG"
+          case "$TAG" in *-*) ;; *) tags="$tags -t $IMAGE:latest" ;; esac
+          # shellcheck disable=SC2086 # the tags are separate arguments
+          docker buildx imagetools create $tags "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
+          digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "::error::no digest for $IMAGE:$TAG"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
+
+      - name: Make the deploy bundle and the notes
+        env:
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: |
+          python3 deploy/bundle.py "$TAG" "$IMAGE@$DIGEST" dist
+          docker run --rm --entrypoint sh "$IMAGE@$DIGEST" \
+              -c '. /usr/share/watchdog-stack/versions; echo "$CRISIUM_VERSION $CRISIUM_COMMIT $EMULATOR_VERSION $DAVE_VERSION"' \
+              > set.txt
+          read -r crisium commit emulator dave < set.txt
+          {
+              echo "## Image"
+              echo
+              echo '```'
+              echo "$IMAGE:$TAG"
+              echo "$IMAGE@$DIGEST"
+              echo '```'
+              echo
+              echo "For linux/amd64 and linux/arm64. Each architecture's image ran as a sentinel against a local chain (\`test/e2e-test.sh\`) before it was pushed."
+              echo
+              echo "## What it carries"
+              echo
+              echo "| Piece | Version |"
+              echo "|---|---|"
+              echo "| crisium | $crisium, at [\`$(echo "$commit" | cut -c1-7)\`](https://github.com/cartesi/crisium/commit/$commit) |"
+              echo "| machine-emulator | \`$emulator\` |"
+              echo "| Dave (the ABIs crisium reads) | \`$dave\` |"
+              echo
+              echo "The monitored application must be built for that emulator and deployed with that Dave release."
+              echo
+              echo "## Running it"
+              echo
+              echo "Download \`watchdog-stack-$TAG-deploy.tar.gz\`, unpack it, copy \`.env.example\` to \`.env\`, fill it in, and run \`docker compose up -d\`. Its \`compose.yaml\` pins the image by digest."
+          } > notes.md
+          cat notes.md
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          # shellcheck disable=SC2086 # empty when the tag has no suffix
+          gh release create "$TAG" dist/* --verify-tag --title "watchdog-stack $TAG" --notes-file notes.md \
+              --generate-notes $prerelease

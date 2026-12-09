@@ -140,10 +140,37 @@ repository repeats those versions.
 
 ```bash
 git submodule update --init
-docker build --build-arg CRISIUM_COMMIT=$(git -C crisium rev-parse HEAD) -t watchdog-stack .
+sh test/build-image.sh watchdog-stack     # docker build, with the submodule's commit recorded in the image
 ```
 
-## Docker Compose (any host)
+## Releases
+
+A release is a tag `vX.Y.Z` on `main`. The release workflow builds the image on amd64 and arm64, runs
+each one as a sentinel against a local chain, and pushes the images that were tested. It publishes:
+- **The image:** `ghcr.io/jplgarcia/watchdog-stack:vX.Y.Z`, for both architectures, with build provenance
+  attested (`gh attestation verify oci://ghcr.io/jplgarcia/watchdog-stack:vX.Y.Z --owner jplgarcia`).
+  `latest` follows the newest tag without a suffix; a tag such as `v1.2.0-rc.1` is a pre-release.
+- **The deploy bundle:** `watchdog-stack-vX.Y.Z-deploy.tar.gz`, attached to the GitHub release with its
+  SHA-256. It holds a `compose.yaml` with the image pinned by digest, `.env.example` and a short
+  `README.txt`.
+- **The notes:** the set the image carries (crisium's commit, machine-emulator, Dave).
+
+On a server:
+
+```bash
+tar -xzf watchdog-stack-vX.Y.Z-deploy.tar.gz && cd watchdog-stack-vX.Y.Z-deploy
+cp .env.example .env     # fill in RPC_URL, APPLICATION, TEMPLATE_URL, TEMPLATE_SHA256
+docker compose up -d
+```
+
+To cut a release, from an up-to-date `main`:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+## Docker Compose from a clone
+
 
 ```bash
 cp .env.example .env     # fill in RPC_URL, APPLICATION, TEMPLATE_URL, TEMPLATE_SHA256
@@ -214,6 +241,11 @@ Manager. Run one task per application and never two against the same volume.
 | `sentinel/healthcheck.sh` | Healthy while `status.json` and `chainwatch.status` keep being rewritten |
 | `sentinel/chainwatch.py`, `sentinel/emit.lua` | RPC head age, second RPC, signer balances; alarms through the handler |
 | `test/chainwatch-test.sh` | `chainwatch` against a local anvil with Dave's state, each alarm provoked (needs foundry, `lua5.4`, `python3`) |
+| `test/build-image.sh` | Builds the image and checks what it carries |
+| `test/e2e-test.sh` | The image as a sentinel against a local anvil: start, inputs, an alarm, a wrong template (needs docker, foundry, `python3`) |
+| `test/fetch-dave-devnet.sh` | Downloads the anvil state of the Dave release crisium pins, for the two tests above (needs `gh`) |
+| `deploy/bundle.py` | Makes a release's deploy bundle |
+| `.github/workflows/` | `ci.yml` on every push to `main` and pull request; `release.yml` on a `v*` tag |
 | `compose.yaml`, `.env.example` | Docker Compose deployment |
 | `deploy/fly/fly.toml` | Fly.io deployment |
 | `crisium/` | Submodule: [cartesi/crisium](https://github.com/cartesi/crisium) |

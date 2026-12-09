@@ -85,7 +85,7 @@ template_hash=$(lua5.4 "$SENTINEL/preflight.lua" "$crisium_rpc" "$APPLICATION") 
 provider=$(printf '%s' "$RPC_URL" | sed -E 's#^[a-z]+://([^/@]*@)?([^/:?]+).*#\2#')
 export CRISIUM_ALERTS_LOG="${CRISIUM_ALERTS_LOG:-$DATA_DIR/alerts.jsonl}"
 export CRISIUM_ALERTS_SOURCE="${CRISIUM_ALERTS_SOURCE:-crisium sentinel ($LABEL)}"
-export CRISIUM_ALERTS_VERSION="${CRISIUM_ALERTS_VERSION:-crisium ${CRISIUM_VERSION:-?} (${CRISIUM_COMMIT:-?}), machine-emulator ${EMULATOR_VERSION:-?}, dave ${DAVE_VERSION:-?}}"
+export CRISIUM_ALERTS_VERSION="${CRISIUM_ALERTS_VERSION:-watchdog-stack ${WATCHDOG_STACK_VERSION:-dev}, crisium ${CRISIUM_VERSION:-?} (${CRISIUM_COMMIT:-?}), machine-emulator ${EMULATOR_VERSION:-?}, dave ${DAVE_VERSION:-?}}"
 export CRISIUM_ALERTS_TEMPLATE_HASH="${CRISIUM_ALERTS_TEMPLATE_HASH:-$template_hash}"
 export CRISIUM_ALERTS_PROVIDER="${CRISIUM_ALERTS_PROVIDER:-$provider}"
 
@@ -107,5 +107,5 @@ if [ "${CHAIN_WATCH:-1}" != 0 ]; then
     python3 "$SENTINEL/chainwatch.py" &
 fi
 
-log "starting crisium ${CRISIUM_VERSION:-?} (template $template_hash, provider $provider)"
+log "watchdog-stack ${WATCHDOG_STACK_VERSION:-dev}: starting crisium ${CRISIUM_VERSION:-?} (template $template_hash, provider $provider)"
 exec crisium "$@"
