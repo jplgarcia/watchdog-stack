@@ -158,10 +158,14 @@ local KINDS = {
         summary = "A registered sentry has not voted on a staged epoch.",
         action = "No early acceptance; acceptance after the staging period is not vetoed.",
     },
+    -- Log only for now: crisium reports it for any two inputs pending at a new block in an epoch with fewer
+    -- than 32 inputs (cartesi/crisium#19), which a batch of inputs that became final together already is.
+    -- Back to warn when crisium reports it by delay (issue #9 of watchdog-stack).
     falling_behind = {
-        severity = "warn", recipients = SELF, foreclosure = false,
+        severity = "self", recipients = SELF, foreclosure = false,
         summary = "crisium has more pending inputs than its machine cache spans.",
-        action = "Its alarms may come late; check the host's capacity.",
+        action = "Usually a batch of inputs that became final together. If it comes with late alarms, "
+            .. "check the host's capacity.",
     },
     fee_ceiling = {
         severity = "self", recipients = SELF, foreclosure = false,

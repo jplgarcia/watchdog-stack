@@ -34,7 +34,7 @@ local cases = {
     { "stalled_action", "stageTournamentResult at " .. T .. ": due since block 140", "warn", false },
     { "stalled_action", "tryRecoveringBond at " .. T .. ": due since block 150", "self", false },
     { "sentry_claim_missing", "at epoch 3: sentry " .. T .. " (ID 0) has not submitted a claim", "warn", false },
-    { "falling_behind", "at input 9: 40 inputs pending", "warn", false },
+    { "falling_behind", "at input 9: 40 inputs pending", "self", false },
     { "fee_ceiling", "at nonce 4", "self", false },
     { "insufficient_funds", "at nonce 4: needs 10 wei, has 1 wei", "self", false },
     { "rpc_unreachable", "crisium's RPC (rpc.example) gave no answer to 2 polls in a row: Connection refused",
