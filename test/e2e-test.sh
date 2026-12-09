@@ -25,6 +25,9 @@ cleanup() {
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; docker logs "$NAME" 2>&1 | tail -40 >&2 || true; exit 1; }
+# logs_have CONTAINER TEXT: the container's log has the text. grep reads the whole log: with -q it would
+# stop at the first match and, under pipefail, fail the pipeline when docker is still writing.
+logs_have() { docker logs "$1" 2>&1 | grep -F -- "$2" >/dev/null; }
 # wait_for SECONDS COMMAND...: runs the command once a second until it succeeds.
 wait_for() {
     local n=$1; shift
@@ -69,7 +72,7 @@ ZERO=0x0000000000000000000000000000000000000000
 # deploy TEMPLATE_HASH: deploys an application with a 20-block staging period and prints its address.
 deploy() {
     local args=("$1" 20 "$ZERO" "[]" "($ZERO,0,0,0,$ZERO)" "0x$(openssl rand -hex 32)")
-    cast call -r "$RPC" "$FACTORY" "calculateDaveAppAddress$SIG(address,address)" "${args[@]}" | head -n 1
+    cast call -r "$RPC" "$FACTORY" "calculateDaveAppAddress$SIG(address,address)" "${args[@]}" | sed -n 1p
     cast send -r "$RPC" --private-key "$KEY" "$FACTORY" "newDaveApp$SIG" "${args[@]}" >/dev/null
 }
 APP=$(deploy "$TEMPLATE_HASH")
@@ -84,9 +87,8 @@ sentinel() {
 
 echo "== start"
 sentinel "$NAME" "$APP"
-started() { docker logs "$NAME" 2>&1 | grep -q "starting crisium"; }
-wait_for 120 started || fail "crisium did not start"
-docker logs "$NAME" 2>&1 | grep -q "preflight ok: application $(echo "$APP" | tr 'A-F' 'a-f'), template $TEMPLATE_HASH" \
+wait_for 120 logs_have "$NAME" "starting crisium" || fail "crisium did not start"
+logs_have "$NAME" "preflight ok: application $(echo "$APP" | tr 'A-F' 'a-f'), template $TEMPLATE_HASH" \
     || fail "the preflight did not report the application and its template"
 wait_for 120 docker exec "$NAME" test -d /data/checkpoints/epoch-0 || fail "no epoch-0 checkpoint"
 wait_for 120 docker exec "$NAME" /opt/watchdog-stack/sentinel/healthcheck.sh || fail "the healthcheck is not healthy"
@@ -113,7 +115,7 @@ until alarm 2>/dev/null; do
     sleep 5
 done
 docker exec "$NAME" grep '"kind":"unjoined_claim"' /data/alerts.jsonl \
-    | python3 -c 'import json,sys; a=json.loads(sys.stdin.readline()); assert a["severity"] and a["source"] == "crisium sentinel (e2e)", a'
+    | python3 -c 'import json,sys; a=json.loads(sys.stdin.read().splitlines()[0]); assert a["severity"] and a["source"] == "crisium sentinel (e2e)", a'
 echo "ok: unjoined_claim at block $(cast block-number -r "$RPC")"
 [ "$(docker inspect -f '{{.State.Status}}' "$NAME")" = running ] || fail "the sentinel is not running at the end"
 
@@ -122,7 +124,7 @@ WRONG=$(deploy "0x$(printf '11%.0s' {1..32})")
 sentinel "$NAME-wrong" "$WRONG"
 stopped() { [ "$(docker inspect -f '{{.State.Status}}' "$NAME-wrong")" = exited ]; }
 wait_for 120 stopped || { docker logs "$NAME-wrong" 2>&1 | tail -20 >&2; fail "the sentinel kept running with a template that is not the application's"; }
-docker logs "$NAME-wrong" 2>&1 | grep -q "does not have the expected hash" \
+logs_have "$NAME-wrong" "does not have the expected hash" \
     || { docker logs "$NAME-wrong" 2>&1 | tail -20 >&2; fail "the stop does not name the template"; }
 [ "$(docker inspect -f '{{.State.ExitCode}}' "$NAME-wrong")" != 0 ] || fail "exit code 0 on a wrong template"
 echo "ok: stopped on a template that is not the application's"

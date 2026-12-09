@@ -107,5 +107,5 @@ if [ "${CHAIN_WATCH:-1}" != 0 ]; then
     python3 "$SENTINEL/chainwatch.py" &
 fi
 
-log "watchdog-stack ${WATCHDOG_STACK_VERSION:-dev}: starting crisium ${CRISIUM_VERSION:-?} (template $template_hash, provider $provider)"
+log "version ${WATCHDOG_STACK_VERSION:-dev}: starting crisium ${CRISIUM_VERSION:-?} (template $template_hash, provider $provider)"
 exec crisium "$@"
