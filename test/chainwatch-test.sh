@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # chainwatch-test.sh DAVE_ANVIL_STATE: runs sentinel/chainwatch.py against a local anvil and checks each alarm.
-#   DAVE_ANVIL_STATE: state.json from Dave's release (cartesi-rollups-prt-<version>-anvil-<foundry>.tar.gz), with
-#   the same contracts the image's artifacts come from (DaveAppFactory at 0x0575...898c).
+#   DAVE_ANVIL_STATE: state.json from Dave's release (cartesi-rollups-prt-<version>-anvil-<foundry>.tar.gz), the
+#   release crisium/dependencies.lock pins. FACTORY is its DaveAppFactory (deployments/31337/DaveAppFactory.txt
+#   in the same archive); the default is v3.0.0-beta.1's.
 # Needs anvil and cast (foundry), python3 and lua 5.4. The proxy (freeze-proxy.py) plays crisium's RPC; anvil
 # itself is the second source.
 #   1. quiet start: no alarm;
@@ -23,7 +24,7 @@ SIGNER=$(cast wallet address --mnemonic "$MN" --mnemonic-index 3)
 
 anvil --load-state "$STATE" --block-time 1 --port $A > "$T/anvil.log" 2>&1 &
 until cast block-number -r $RPC >/dev/null 2>&1; do sleep 0.5; done
-FACTORY=0x057564166894d1D0C6e3534A1d8b0a45C6B1898c
+FACTORY=${FACTORY:-0xf3E815d248480D47980aFA45508aF617Ffb2d5d6}
 ARGS=("0x$(printf '11%.0s' {1..32})" 20 0x0000000000000000000000000000000000000000 "[]"
   "(0x0000000000000000000000000000000000000000,0,0,0,0x0000000000000000000000000000000000000000)" "0x$(openssl rand -hex 32)")
 SIG="(bytes32,uint256,address,address[],(address,uint8,uint8,uint64,address),bytes32)"

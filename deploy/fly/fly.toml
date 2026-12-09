@@ -1,5 +1,5 @@
 # Fly.io: one app per monitored application. See README.md, "Fly.io".
-app = "crisium-sentinel-CHANGE-ME"
+app = "watchdog-stack-CHANGE-ME"
 primary_region = "iad"
 
 [env]

@@ -109,7 +109,7 @@ class Watch:
         mb = os.environ.get("SIGNER_MIN_BALANCE", "").strip()
         self.min_balance = int(Decimal(mb) * WEI) if mb else None
         self.repeat = env_int("CHAINWATCH_REPEAT_SECONDS", env_int("CRISIUM_ALERTS_DEDUPE_SECONDS", 600))
-        self.emit_cmd = os.environ.get("CHAINWATCH_EMIT", "lua5.4 /opt/crisium/sentinel/emit.lua").split()
+        self.emit_cmd = os.environ.get("CHAINWATCH_EMIT", "lua5.4 /opt/watchdog-stack/sentinel/emit.lua").split()
         self.active = {}  # condition key -> time last reported
         self.failures = 0
         self.consensus = None

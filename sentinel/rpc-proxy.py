@@ -41,7 +41,7 @@ def forward(body):
         try:
             conn.request("POST", PATH, body=body, headers={
                 "Content-Type": "application/json",
-                "User-Agent": "crisium-sentinel",
+                "User-Agent": "watchdog-stack",
             })
             response = conn.getresponse()
             return response.status, response.read()

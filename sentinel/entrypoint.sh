@@ -1,23 +1,24 @@
 #!/bin/sh
 # Starts crisium as a sentinel for one application:
 #   1. downloads the application's template (TEMPLATE_URL, a .tar.gz of a stored machine) once;
-#   2. stores the epoch-0 checkpoint and checks the template against getTemplateHash() (preflight.lua);
+#   2. reads the application's getTemplateHash() (preflight.lua), for the alerts' context;
 #   3. runs crisium with the anomaly handler (handler/crisium_alerts.lua), and next to it chainwatch.py
-#      (RPC head age, a second RPC, the defenders' balances) with the same handler.
+#      (RPC head age, a second RPC, the defenders' balances) with the same handler. crisium stores the
+#      epoch-0 checkpoint from the template and refuses one that is not the application's.
 # Everything it keeps is under DATA_DIR (a volume), so a restart resumes where it stopped.
 set -eu
 
-fail() { echo "crisium-sentinel: $*" >&2; exit 1; }
-log() { echo "crisium-sentinel: $*" >&2; }
+fail() { echo "watchdog-stack: $*" >&2; exit 1; }
+log() { echo "watchdog-stack: $*" >&2; }
 
 : "${RPC_URL:?set RPC_URL (an Ethereum JSON-RPC endpoint)}"
 : "${APPLICATION:?set APPLICATION (the application contract address)}"
 : "${TEMPLATE_URL:?set TEMPLATE_URL (a .tar.gz of the stored template machine of the application)}"
 DATA_DIR="${DATA_DIR:-/data}"
-DAVE_DIR="${DAVE_DIR:-/opt/dave}"
 LABEL="${LABEL:-sentinel}"
-RECIPES=/opt/crisium/recipes
-SENTINEL=/opt/crisium/sentinel
+SENTINEL=/opt/watchdog-stack/sentinel
+# The set this image was built with: CRISIUM_VERSION, EMULATOR_VERSION, DAVE_VERSION.
+[ -r /usr/share/watchdog-stack/versions ] && . /usr/share/watchdog-stack/versions
 
 mkdir -p "$DATA_DIR" || fail "cannot create $DATA_DIR"
 [ -w "$DATA_DIR" ] || fail "$DATA_DIR is not writable"
@@ -50,9 +51,8 @@ if [ ! -f "$template/config.json" ] || [ "$(cat "$DATA_DIR/template.source" 2>/d
     printf '%s' "$source_id" > "$DATA_DIR/template.source"
 fi
 
-# The template must come from this image's emulator release: crisium exists only in that release, and
-# another release's machine has another MARCHID (and stored-machine format), which the on-chain step
-# verifier would not accept either.
+# The template must come from this image's emulator release: another release's machine has another
+# MARCHID (and stored-machine format), which the on-chain step verifier would not accept either.
 want_marchid=$(lua5.4 -e 'print(require("cartesi").MARCHID)')
 got_marchid=$(sed -nE 's/.*"marchid":([0-9]+).*/\1/p' "$template/config.json" | head -n 1)
 if [ -n "$got_marchid" ] && [ "$got_marchid" != "$want_marchid" ]; then
@@ -79,19 +79,18 @@ http://*) ;;
 esac
 
 log "preflight: application $APPLICATION"
-template_hash=$(lua5.4 "$SENTINEL/preflight.lua" "$crisium_rpc" "$APPLICATION" "$DAVE_DIR" "$template" "$checkpoints/epoch-0") \
-    || fail "preflight failed"
+template_hash=$(lua5.4 "$SENTINEL/preflight.lua" "$crisium_rpc" "$APPLICATION") || fail "preflight failed"
 
 # The handler's context. PROVIDER is the RPC host only: a provider URL often carries an API key.
 provider=$(printf '%s' "$RPC_URL" | sed -E 's#^[a-z]+://([^/@]*@)?([^/:?]+).*#\2#')
 export CRISIUM_ALERTS_LOG="${CRISIUM_ALERTS_LOG:-$DATA_DIR/alerts.jsonl}"
 export CRISIUM_ALERTS_SOURCE="${CRISIUM_ALERTS_SOURCE:-crisium sentinel ($LABEL)}"
-export CRISIUM_ALERTS_VERSION="${CRISIUM_ALERTS_VERSION:-machine-emulator ${EMULATOR_VERSION:-?}, dave ${DAVE_VERSION:-?}}"
+export CRISIUM_ALERTS_VERSION="${CRISIUM_ALERTS_VERSION:-crisium ${CRISIUM_VERSION:-?} (${CRISIUM_COMMIT:-?}), machine-emulator ${EMULATOR_VERSION:-?}, dave ${DAVE_VERSION:-?}}"
 export CRISIUM_ALERTS_TEMPLATE_HASH="${CRISIUM_ALERTS_TEMPLATE_HASH:-$template_hash}"
 export CRISIUM_ALERTS_PROVIDER="${CRISIUM_ALERTS_PROVIDER:-$provider}"
 
 set -- --rpc="$crisium_rpc" --application="$APPLICATION" --state="$state" --checkpoints="$checkpoints" \
-    --dave="$DAVE_DIR" --label="$LABEL" --status-file="$DATA_DIR/status.json" \
+    --template="$template" --label="$LABEL" --status-file="$DATA_DIR/status.json" \
     --anomaly-handler=crisium_alerts "$@"
 [ -n "${WS_URL:-}" ] && set -- "$@" --ws="$WS_URL"
 [ -n "${WARNING_BLOCKS:-}" ] && set -- "$@" --warning-blocks="$WARNING_BLOCKS"
@@ -108,6 +107,5 @@ if [ "${CHAIN_WATCH:-1}" != 0 ]; then
     python3 "$SENTINEL/chainwatch.py" &
 fi
 
-log "starting crisium (template $template_hash, provider $provider)"
-cd "$RECIPES"
-exec lua5.4 "$RECIPES/crisium.lua" "$@"
+log "starting crisium ${CRISIUM_VERSION:-?} (template $template_hash, provider $provider)"
+exec crisium "$@"

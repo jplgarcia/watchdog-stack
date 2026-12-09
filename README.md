@@ -1,10 +1,19 @@
-# crisium-sentinel
+# watchdog-stack
 
-Run [crisium](https://github.com/cartesi/machine-emulator/blob/v0.23.0/doc/recipes/crisium.lua) as a PRT
-sentinel for an existing Cartesi application. You give it an Ethereum RPC, the application's address,
-and a URL to the application's template, and you get one container. That container replays every epoch
-from the chain, computes the honest claims itself, and reports what it sees through the anomaly handler in `handler/`: a JSON-lines log plus an optional
-Discord or Slack webhook.
+A stack of watchdogs for a Cartesi application that settles with PRT on Dave: [crisium](https://github.com/cartesi/crisium)
+running as a sentinel, its anomaly handler, and the checks that work outside crisium. You give it an
+Ethereum RPC, the application's address and a URL to the application's template.
+
+| Piece | What it does | State |
+|---|---|---|
+| crisium, as a sentinel | Replays every epoch from the chain, computes the honest claims itself and reports anomalies | Runs today |
+| Anomaly handler (`handler/`) | Turns each anomaly into a JSON-lines log entry and an optional Discord or Slack alert | Runs today |
+| `chainwatch` | Watches crisium's RPC (head age, a second RPC) and the defenders' balances | Runs today |
+| Voucher rules | Applies an application's rules to the outputs | To be implemented |
+| Node check | Compares a rollups node with the chain and the replay | To be implemented |
+
+What needs the replay or the tournament state belongs in crisium. What needs only the chain, a node or
+logs is a service here.
 
 The sentinel signs nothing and needs no key. It does not talk to a rollups node or a sling: it reads
 only `eth_*` methods from the RPC. That keeps it independent of the validators it watches.
@@ -90,15 +99,14 @@ through. The entrypoint fills in four of them:
 1. **Template.** The template is downloaded once per `TEMPLATE_URL` and checked against `TEMPLATE_SHA256`.
    A new URL replaces the template, the checkpoints and the state.
    Its `MARCHID` must be this image's emulator's (23 for v0.23.0). A template built for another release
-   stops the container with both values, since crisium exists only in v0.23.0 and later.
-2. **Preflight** (`sentinel/preflight.lua`):
-   - reads the application's consensus, tournament factory and geometry;
-   - stores the epoch-0 checkpoint from the template;
-   - checks the checkpoint's hash against the application's `getTemplateHash()`. A different template
-     stops the container with both hashes in the log.
-3. **crisium.** It checks the emulator's uarch against the on-chain verifier, then replays from
-   epoch 0 until it reaches the chain. On an application with many epochs this first catch-up takes a
-   while; the healthcheck's start period is 30 minutes.
+   stops the container with both values.
+2. **Preflight** (`sentinel/preflight.lua`). It reads the application's `getTemplateHash()`. A wrong
+   `RPC_URL` or `APPLICATION` stops the container here, with one line that says which.
+3. **crisium.** It checks the emulator's uarch against the on-chain verifier and stores the epoch-0
+   checkpoint from the template. A template whose hash is not the application's stops it ("the template
+   machine does not have the expected hash"). It then replays from epoch 0 until it reaches the chain. On
+   an application with many epochs this first catch-up takes a while; the healthcheck's start period is
+   30 minutes.
 
 Everything it keeps lives in `/data` (template, checkpoints, state, `alerts.jsonl`, `status.json`). Mount a
 volume there and a restart resumes where it stopped. crisium keeps only the newest finished epoch's files
@@ -110,25 +118,29 @@ also fails when `chainwatch.status`, which `chainwatch` rewrites after every pol
 
 ## Versions
 
-The image pins one consistent set:
-- **machine-emulator `v0.23.0`.** The release `.deb` is installed with its SHA-256 checked. crisium and
-  its recipes come from the `machine-emulator` submodule at the same tag.
-- **Dave contract artifacts `v3.0.0-alpha.8-test1`** (`DAVE_VERSION`). Some Dave releases ship only
-  `IApplication.json` and `IInputBox.json`, while crisium loads `Application.json` and `InputBox.json`.
-  The build copies the interfaces under those names when they are missing.
+The image carries one consistent set, and the `crisium` submodule decides all of it:
+- **crisium:** the [cartesi/crisium](https://github.com/cartesi/crisium) commit the submodule points
+  at, installed with crisium's own `make install` (the `crisium` command, its Lua modules and the ABIs of
+  Dave's contracts). While crisium's first release is in review, the submodule follows the branch
+  `feature/split-crisium-squashed`.
+- **machine-emulator:** the release `crisium/dependencies.lock` pins. Its `.deb` is installed with the
+  SHA-256 from the same file.
+- **Dave:** the release `crisium/dependencies.lock` pins, whose ABIs crisium ships.
 - **The handler:** `handler/crisium_alerts.lua`, in this repository.
 
-The application must have been built for the same emulator (the same `MARCHID`). crisium refuses to
-start if the emulator's uarch differs from the one the application's contracts verify against.
+`/usr/share/watchdog-stack/versions` in the image lists the set, and the `CRISIUM_COMMIT` build argument
+records the submodule's commit.
 
-To move to another emulator release, update the submodule to its tag and set `EMULATOR_VERSION`.
-Update its checksums too: `EMULATOR_SHA256_amd64` and `EMULATOR_SHA256_arm64`, from the release's asset
-digests. For another Dave release, set `DAVE_VERSION` and `DAVE_ARTIFACTS_SHA256` (an empty value skips
-the check).
+The application must have been built for the same emulator (the same `MARCHID`) and deployed with the
+same Dave release. crisium refuses to start if the emulator's uarch differs from the one the
+application's contracts verify against.
+
+To move to another set, move the submodule to another crisium commit and rebuild. Nothing else in this
+repository repeats those versions.
 
 ```bash
 git submodule update --init
-docker build -t crisium-sentinel .
+docker build --build-arg CRISIUM_COMMIT=$(git -C crisium rev-parse HEAD) -t watchdog-stack .
 ```
 
 ## Docker Compose (any host)
@@ -157,26 +169,26 @@ This works the same on a VM (for example AWS EC2) or a laptop. Size it like this
 
 There is no image to build or push beforehand. `fly deploy` sends this folder to Fly's remote builder,
 which builds the `Dockerfile` there, so you need neither Docker nor a registry on your machine. Run every
-command from the repository root, in a clone that has its submodule: the image copies crisium from
-`machine-emulator/doc/recipes`.
+command from the repository root, in a clone that has its submodule: the image installs crisium from
+`crisium/`.
 
 ```bash
-git clone --recurse-submodules https://github.com/jplgarcia/crisium-sentinel.git
-cd crisium-sentinel
+git clone --recurse-submodules https://github.com/jplgarcia/watchdog-stack.git
+cd watchdog-stack
 ```
 
-Then, once per monitored application (`crisium-sentinel-myapp` is an example name):
+Then, once per monitored application (`watchdog-stack-myapp` is an example name):
 
 ```bash
-fly apps create crisium-sentinel-myapp
-fly volumes create sentinel_data --size 20 --region iad -a crisium-sentinel-myapp
-fly secrets set -a crisium-sentinel-myapp RPC_URL=... APPLICATION=0x... TEMPLATE_URL=... \
+fly apps create watchdog-stack-myapp
+fly volumes create sentinel_data --size 20 --region iad -a watchdog-stack-myapp
+fly secrets set -a watchdog-stack-myapp RPC_URL=... APPLICATION=0x... TEMPLATE_URL=... \
     TEMPLATE_SHA256=... CRISIUM_ALERTS_WEBHOOK=...
-fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile -a crisium-sentinel-myapp
+fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile -a watchdog-stack-myapp
 ```
 
 `-a` overrides the `app` name in `fly.toml`. The volume's region must match `primary_region` in that file
-(`iad` there). `fly logs -a crisium-sentinel-myapp` follows crisium; the alerts also go to your webhook.
+(`iad` there). `fly logs -a watchdog-stack-myapp` follows crisium; the alerts also go to your webhook.
 
 The sentinel serves no ports, so the Fly config has no services. Adjust the region and the VM size in
 `fly.toml`. On Fly, the path up to crisium's start ran (see "Tested"); a full run there still needs an
@@ -196,18 +208,32 @@ Manager. Run one task per application and never two against the same volume.
 
 | Path | What |
 |---|---|
-| `Dockerfile` | Image: emulator release, Dave artifacts, crisium recipes, handler, entrypoint |
+| `Dockerfile` | Image: crisium from the submodule, the emulator release it pins, handler, entrypoint |
 | `sentinel/entrypoint.sh` | Downloads the template, runs the preflight, starts `chainwatch` and crisium |
-| `sentinel/preflight.lua` | Epoch-0 checkpoint and template check |
+| `sentinel/preflight.lua` | Reads the application's template hash; fails on a wrong RPC or address |
 | `sentinel/healthcheck.sh` | Healthy while `status.json` and `chainwatch.status` keep being rewritten |
 | `sentinel/chainwatch.py`, `sentinel/emit.lua` | RPC head age, second RPC, signer balances; alarms through the handler |
 | `test/chainwatch-test.sh` | `chainwatch` against a local anvil with Dave's state, each alarm provoked (needs foundry, `lua5.4`, `python3`) |
 | `compose.yaml`, `.env.example` | Docker Compose deployment |
 | `deploy/fly/fly.toml` | Fly.io deployment |
-| `machine-emulator/` | Submodule: crisium and its recipes, at the emulator release |
+| `crisium/` | Submodule: [cartesi/crisium](https://github.com/cartesi/crisium) |
 | `handler/` | The anomaly handler (`crisium_alerts.lua`) and its tests (`sh handler/test.sh`, needs `lua5.4`, `python3`, `curl`) |
 
 ## Tested
+
+2026-12-09, the image built from the `crisium` submodule (crisium 0.1.0 at `9b639fd`, machine-emulator
+`v0.23.0`), on a local anvil (1 s blocks) loaded with Dave `v3.0.0-beta.1`'s state:
+- **Application:** crisium's fixture application (`crisium/tests/fixture`), deployed through the
+  `DaveAppFactory` with a 20-block staging period. No validator and no node ran.
+- **Start:** the preflight read `getTemplateHash()`, and crisium stored the epoch-0 checkpoint from the
+  downloaded template and started. The healthcheck was healthy.
+- **Inputs:** three inputs were processed in epoch 1.
+- **Alarm:** with nobody joining epoch 0's tournament, `unjoined_claim` reached `alerts.jsonl` through the
+  handler once the joining window closed.
+- **chainwatch:** `test/chainwatch-test.sh` passed on the same Dave state (drained signer, stuck provider,
+  provider down, chain stopped).
+
+The runs below used the earlier image, with crisium from machine-emulator `v0.23.0`'s recipes.
 
 2026-11-26, on a local anvil devnet (1 s blocks), with:
 - the Go node alpha.14 branch built for emulator 0.23;
