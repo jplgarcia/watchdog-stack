@@ -10,6 +10,9 @@ services:
     env_file: .env
     volumes:
       - data:/data
+      # A template that is not published anywhere: put the tarball in ./template and set
+      # TEMPLATE_URL=file:///template/<file>.tar.gz
+      - ./template:/template:ro
     logging:
       driver: json-file
       options:

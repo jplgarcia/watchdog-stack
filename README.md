@@ -66,7 +66,7 @@ Not covered here:
 |---|---|---|
 | `RPC_URL` | yes | Ethereum JSON-RPC, `http://` or `https://`. It must serve `eth_getLogs` and `finalized` blocks. crisium's own client speaks plain HTTP only, so for `https://` the container runs a local TLS proxy (`sentinel/rpc-proxy.py`) that verifies the provider's certificate and never logs the URL. |
 | `APPLICATION` | yes | The application contract. Its consensus, tournament factory and template hash are read from it. |
-| `TEMPLATE_URL` | yes | A `.tar.gz` of the application's stored template machine (the directory with `config.json`), published by the application team. |
+| `TEMPLATE_URL` | yes | A `.tar.gz` of the application's stored template machine (the directory with `config.json`), published by the application team. For a tarball that is not published, put it in `./template` (mounted at `/template`) and use `file:///template/<file>.tar.gz`. |
 | `TEMPLATE_SHA256` | recommended | The tarball's SHA-256. If it differs, the container stops before running anything. |
 | `LABEL` | no | Name in logs and alerts (default `sentinel`). |
 | `CRISIUM_ALERTS_WEBHOOK` | no | Discord or Slack webhook. If empty, alerts go to the log only. Keep it in a secret, not in a file under version control. |
@@ -75,7 +75,7 @@ Not covered here:
 | `CRISIUM_ALERTS_RUNBOOK` | no | A runbook URL added to each alarm; `{kind}` is replaced by the anomaly kind. |
 | `CRISIUM_ALERTS_MENTION` | no | Text posted above guardian alarms, for example a Discord role mention `<@&ROLE_ID>`. |
 | `WS_URL` | no | The provider's WebSocket endpoint, which pushes new heads, instead of polling. |
-| `WARNING_BLOCKS`, `FIRST_EPOCH`, `POLL_INTERVAL` | no | crisium's `--warning-blocks`, `--first-epoch` and `--poll-interval`. |
+| `WARNING_BLOCKS`, `FIRST_EPOCH`, `POLL_INTERVAL` | no | crisium's `--warning-blocks`, `--first-epoch` and `--poll-interval`. Set `POLL_INTERVAL` to the chain's block time (12 on Ethereum and Sepolia): the default of 1 second spends provider quota for nothing. |
 | `CRISIUM_ARGS` | no | Any other crisium options, separated by spaces. |
 | `STATUS_MAX_AGE` | no | Healthcheck limit, in seconds without a finished pass (default 300). |
 | `RPC_URL_2` | no | A second provider for `chainwatch`: tells a stuck RPC from a stopped chain, and gives `rpc_behind`. Never logged; alarms name its host only. |
@@ -121,8 +121,7 @@ also fails when `chainwatch.status`, which `chainwatch` rewrites after every pol
 The image carries one consistent set, and the `crisium` submodule decides all of it:
 - **crisium:** the [cartesi/crisium](https://github.com/cartesi/crisium) commit the submodule points
   at, installed with crisium's own `make install` (the `crisium` command, its Lua modules and the ABIs of
-  Dave's contracts). While crisium's first release is in review, the submodule follows the branch
-  `feature/split-crisium-squashed`.
+  Dave's contracts). The submodule follows crisium's `main`.
 - **machine-emulator:** the release `crisium/dependencies.lock` pins. Its `.deb` is installed with the
   SHA-256 from the same file.
 - **Dave:** the release `crisium/dependencies.lock` pins, whose ABIs crisium ships.
@@ -189,6 +188,18 @@ This works the same on a VM (for example AWS EC2) or a laptop. Size it like this
 - **CPU:** 2 vCPUs;
 - **memory:** the template's RAM plus a few GB;
 - **disk:** a few times the template's size.
+
+Measured on 2026-12-09 on Sepolia, for an application with a Linux guest, about 300 inputs and 10 epochs:
+the first start caught up in about 5 minutes, the data volume took about 6 GB (each epoch kept is about
+2.4 GB, and crisium keeps the last ones) and the container used about 700 MB of memory.
+
+### On a public network
+
+- **Finality:** crisium processes an input when its block is final, about 15 minutes after the input on
+  Ethereum and Sepolia. An alarm about an input does not come sooner than that.
+- **Polling:** set `POLL_INTERVAL` to the block time.
+- **A restart repeats the active alarms:** crisium remembers what it reported in memory only.
+- **`falling_behind`** goes to the log only: crisium reports it for a batch of two inputs, not for a delay.
 
 ## Fly.io
 
