@@ -7,6 +7,7 @@ The bundle is what a server needs to run a released image with Docker Compose, a
     compose.yaml    this repository's compose.yaml, with the image pinned (IMAGE, normally name@sha256:...)
                     in place of a local build
     .env.example    the settings, to copy to .env and fill in
+    rules/vouchers.example.toml   an example of the voucher rules file
     README.txt      how to start it
 
 It writes OUT_DIR/watchdog-stack-VERSION-deploy.tar.gz and its .sha256, and prints the archive's path.
@@ -30,6 +31,8 @@ Image: {image}
    alerts should reach Discord or Slack). .env holds secrets: keep it out of any repository.
    For a template tarball that is not published, put it in ./template next to compose.yaml and set
    TEMPLATE_URL=file:///template/<file>.tar.gz. On Ethereum and Sepolia set POLL_INTERVAL=12.
+   Voucher rules are optional: copy rules/vouchers.example.toml to rules/vouchers.toml, edit it, and set
+   NODE_RPC_URL (the rollups node's JSON-RPC) and VOUCHER_RULES=/rules/vouchers.toml.
 2. Start it:
 
        docker compose up -d
@@ -66,6 +69,7 @@ def main():
     files = {
         "compose.yaml": compose(version, image),
         ".env.example": open(os.path.join(HERE, ".env.example")).read(),
+        "rules/vouchers.example.toml": open(os.path.join(HERE, "rules", "vouchers.example.toml")).read(),
         "README.txt": README.format(version=version, image=image),
     }
     os.makedirs(out, exist_ok=True)

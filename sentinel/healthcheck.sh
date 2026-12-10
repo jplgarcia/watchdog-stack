@@ -17,4 +17,11 @@ if [ "${CHAIN_WATCH:-1}" != 0 ]; then
     cw_age=$(( $(date +%s) - $(stat -c %Y "$cw") ))
     [ "$cw_age" -le "$max_age" ] || { echo "chainwatch.status is ${cw_age}s old (limit ${max_age}s)"; exit 1; }
 fi
+# So does voucherwatch.py, when it runs.
+if [ -n "${VOUCHER_RULES:-}${VOUCHER_RULES_TOML:-}" ]; then
+    vw="${DATA_DIR:-/data}/voucherwatch.status"
+    [ -f "$vw" ] || { echo "no voucherwatch status yet"; exit 1; }
+    vw_age=$(( $(date +%s) - $(stat -c %Y "$vw") ))
+    [ "$vw_age" -le "$max_age" ] || { echo "voucherwatch.status is ${vw_age}s old (limit ${max_age}s)"; exit 1; }
+fi
 echo "ok: status.json ${age}s old"

@@ -1,0 +1,29 @@
+# Voucher rules for one application (sentinel/voucherwatch.py). Copy to rules/vouchers.toml, edit, and set
+# NODE_RPC_URL and VOUCHER_RULES=/rules/vouchers.toml. A voucher that breaks a rule is reported as
+# voucher_rule_broken with its epoch, input, output and the rule. Every section is optional: a rule that
+# is not written is not checked. Notices are never checked.
+
+# Allowed destinations. With at least one [[destination]], a voucher to any other address is reported.
+[[destination]]
+address = "0x0000000000000000000000000000000000000001"
+# The calls allowed there, as 4-byte selectors ("0x" is an empty payload). Without this line, any call.
+selectors = [
+    "0xa9059cbb", # transfer(address,uint256)
+]
+
+# ETH the vouchers carry as their value.
+[eth]
+max_per_voucher = "0"
+max_per_epoch = "0"
+
+# Amounts of the transfer, transferFrom, approve and increaseAllowance vouchers sent to an ERC-20,
+# in token units (decimals says how many decimals the token has).
+[[token]]
+address = "0x0000000000000000000000000000000000000001"
+decimals = 18
+max_per_voucher = "1000"
+max_per_epoch = "10000"
+
+# Delegate-call vouchers. Every one is reported unless its target is listed here.
+[delegate_call]
+targets = []

@@ -43,6 +43,12 @@ local cases = {
     { "rpc_behind", "at block 900: crisium's RPC (rpc.example) is 12 blocks behind the second source", "warn", false },
     { "signer_low_balance", "signer " .. T .. " holds 0.01 ETH, below 0.12 ETH", "operator", false },
     { "chainwatch_ok", "rpc_stale cleared: at block 901", "self", false },
+    { "voucher_rule_broken",
+        "at epoch 8, input 153, output 3: voucher to " .. T .. ", not an allowed destination (rule destination)",
+        "operator", true },
+    { "voucher_source_failed", "the rollups node (node.example) gave no outputs to 2 polls in a row: HTTP 502",
+        "operator", false },
+    { "voucherwatch_ok", "voucher_source_failed cleared: node.example answers again", "self", false },
     { "some_future_kind", "at epoch 9", "operator", false },
 }
 
