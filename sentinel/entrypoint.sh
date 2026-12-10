@@ -32,7 +32,7 @@ mkdir -p "$checkpoints" "$state"
 source_id="$TEMPLATE_URL ${TEMPLATE_SHA256:-}"
 if [ ! -f "$template/config.json" ] || [ "$(cat "$DATA_DIR/template.source" 2>/dev/null)" != "$source_id" ]; then
     log "downloading the template"
-    rm -rf "$template" "$DATA_DIR/template.tmp" "$checkpoints" "$state"
+    rm -rf "$template" "$DATA_DIR/template.tmp" "$DATA_DIR/template.checked" "$checkpoints" "$state"
     mkdir -p "$DATA_DIR/template.tmp" "$checkpoints" "$state"
     curl -fsSL --retry 3 -o "$DATA_DIR/template.tar.gz" "$TEMPLATE_URL" || fail "cannot download TEMPLATE_URL"
     if [ -n "${TEMPLATE_SHA256:-}" ]; then
@@ -78,8 +78,10 @@ http://*) ;;
 *) fail "RPC_URL must start with http:// or https://" ;;
 esac
 
+# The preflight also checks that the template is the application's, once per template and application.
 log "preflight: application $APPLICATION"
-template_hash=$(lua5.4 "$SENTINEL/preflight.lua" "$crisium_rpc" "$APPLICATION") || fail "preflight failed"
+template_hash=$(lua5.4 "$SENTINEL/preflight.lua" "$crisium_rpc" "$APPLICATION" "$template" \
+    "$DATA_DIR/template.checked") || fail "preflight failed"
 
 # The handler's context. PROVIDER is the RPC host only: a provider URL often carries an API key.
 provider=$(printf '%s' "$RPC_URL" | sed -E 's#^[a-z]+://([^/@]*@)?([^/:?]+).*#\2#')

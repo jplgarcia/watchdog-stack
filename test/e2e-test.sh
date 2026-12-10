@@ -136,7 +136,7 @@ WRONG=$(deploy "0x$(printf '11%.0s' {1..32})")
 sentinel "$NAME-wrong" "$WRONG"
 stopped() { [ "$(docker inspect -f '{{.State.Status}}' "$NAME-wrong")" = exited ]; }
 wait_for 120 stopped || { docker logs "$NAME-wrong" 2>&1 | tail -20 >&2; fail "the sentinel kept running with a template that is not the application's"; }
-logs_have "$NAME-wrong" "does not have the expected hash" \
+logs_have "$NAME-wrong" "is not this application's template" \
     || { docker logs "$NAME-wrong" 2>&1 | tail -20 >&2; fail "the stop does not name the template"; }
 [ "$(docker inspect -f '{{.State.ExitCode}}' "$NAME-wrong")" != 0 ] || fail "exit code 0 on a wrong template"
 echo "ok: stopped on a template that is not the application's"
