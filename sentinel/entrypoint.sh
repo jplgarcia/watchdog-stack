@@ -107,5 +107,13 @@ if [ "${CHAIN_WATCH:-1}" != 0 ]; then
     python3 "$SENTINEL/chainwatch.py" &
 fi
 
+# Voucher rules (sentinel/voucherwatch.py): applies a rules file to the outputs a rollups node serves.
+# It runs when a rules file is given, and then needs NODE_RPC_URL.
+if [ -n "${VOUCHER_RULES:-}${VOUCHER_RULES_TOML:-}" ]; then
+    export VOUCHERWATCH_STATE="$DATA_DIR/voucherwatch.json" VOUCHERWATCH_STATUS="$DATA_DIR/voucherwatch.status"
+    python3 "$SENTINEL/voucherwatch.py" --check || fail "voucherwatch: bad configuration"
+    python3 "$SENTINEL/voucherwatch.py" &
+fi
+
 log "version ${WATCHDOG_STACK_VERSION:-dev}: starting crisium ${CRISIUM_VERSION:-?} (template $template_hash, provider $provider)"
 exec crisium "$@"

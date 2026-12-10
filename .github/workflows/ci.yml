@@ -20,7 +20,7 @@ env:
 
 jobs:
   checks:
-    name: Scripts, handler and chainwatch
+    name: Scripts, handler, chainwatch and voucher rules
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,6 +38,9 @@ jobs:
       - name: Test the handler
         run: sh handler/test.sh
 
+      - name: Test the voucher rules
+        run: python3 test/voucherwatch-test.py
+
       - name: Make and check the deploy bundle
         run: |
           image=ghcr.io/${{ github.repository }}@sha256:$(printf '0%.0s' $(seq 64))
@@ -46,6 +49,7 @@ jobs:
           cd "$RUNNER_TEMP/bundle/watchdog-stack-v0.0.0-ci-deploy"
           cp .env.example .env
           docker compose config -q
+          test -f rules/vouchers.example.toml
           grep -q "image: $image" compose.yaml
 
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2

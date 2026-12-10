@@ -16,4 +16,5 @@ handler/test.lua
 handler/test.sh
 test
 template
+rules
 .github

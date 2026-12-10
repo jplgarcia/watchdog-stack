@@ -9,14 +9,15 @@ Ethereum RPC, the application's address and a URL to the application's template.
 | crisium, as a sentinel | Replays every epoch from the chain, computes the honest claims itself and reports anomalies | Runs today |
 | Anomaly handler (`handler/`) | Turns each anomaly into a JSON-lines log entry and an optional Discord or Slack alert | Runs today |
 | `chainwatch` | Watches crisium's RPC (head age, a second RPC) and the defenders' balances | Runs today |
-| Voucher rules | Applies an application's rules to the outputs | To be implemented |
+| Voucher rules (`voucherwatch`) | Applies an application's rules file to the vouchers a rollups node serves | Runs today, when a rules file is given |
 | Node check | Compares a rollups node with the chain and the replay | To be implemented |
 
 What needs the replay or the tournament state belongs in crisium. What needs only the chain, a node or
 logs is a service here.
 
-The sentinel signs nothing and needs no key. It does not talk to a rollups node or a sling: it reads
-only `eth_*` methods from the RPC. That keeps it independent of the validators it watches.
+The sentinel signs nothing and needs no key. crisium does not talk to a rollups node or a sling: it reads
+only `eth_*` methods from the RPC. That keeps it independent of the validators it watches. The voucher
+rules are the one piece that reads a rollups node, and only when you turn them on.
 
 ## What it watches
 
@@ -54,10 +55,46 @@ crisium reads a single RPC and trusts it, so a stuck provider silences every ano
 healthcheck stays green. In sentinel mode crisium sends no transactions and never sees the defenders'
 wallets: without this check, a defender out of ETH shows up only as `deadline_near` once its move is late.
 
+### Voucher rules
+
+An application bug that emits a wrong voucher is disputed by no one: every node runs the same code and
+computes the same output. `sentinel/voucherwatch.py` checks instead whether each voucher is one the
+application is expected to emit. It reads the application's outputs from a rollups node's JSON-RPC
+(`cartesi_listOutputs`) and applies a rules file to each new voucher, through the same handler. It runs
+when `VOUCHER_RULES` is set, and then needs `NODE_RPC_URL`.
+
+The rules file is TOML ([`rules/vouchers.example.toml`](rules/vouchers.example.toml)). Every section is
+optional, and a rule that is not written is not checked:
+
+| Section | Rule |
+|---|---|
+| `[[destination]]` | With at least one, a voucher to any other address is reported. `selectors` lists the calls allowed at that address, as 4-byte selectors (`"0x"` is an empty payload) |
+| `[eth]` | `max_per_voucher` and `max_per_epoch`: the ETH vouchers carry as their value |
+| `[[token]]` | `max_per_voucher` and `max_per_epoch` for one ERC-20, in token units: the amounts of the `transfer`, `transferFrom`, `approve` and `increaseAllowance` vouchers sent to it |
+| `[delegate_call]` | `targets`: a delegate-call voucher to any other address is reported |
+
+| Situation | Anomaly |
+|---|---|
+| A voucher breaks a rule. The message names the epoch, the input, the output and the rule | `voucher_rule_broken` |
+| The node did not answer two polls in a row, or lists another output where one was already checked. No voucher is checked meanwhile | `voucher_source_failed` |
+| The node answers again (log only) | `voucherwatch_ok` |
+
+- **Once per output:** the position is kept in `/data/voucherwatch.json`, so a restart repeats no alarm. The
+  first start checks every output the node has. Removing that file checks them all again, for example
+  after tightening the rules.
+- **Per-epoch limits:** reported once per epoch, on the voucher that crosses the limit.
+- **Input numbers:** the node's, counted from the application's first input.
+- **Limits, not proof:** a voucher inside the rules can still be wrong, and one outside them can be expected
+  if the rules are out of date. A voucher cannot be executed before its epoch is accepted, which is the
+  time there is to look at it.
+- **It trusts the node:** a node that is behind delays the check, and a node that serves other outputs
+  would pass it. Reading the outputs from crisium's replay instead is planned
+  ([issue #4](https://github.com/jplgarcia/watchdog-stack/issues/4)).
+
 Not covered here:
 - a lying RPC, one that serves wrong data at a fresh head. Use your own node or a provider other than the
   validators', and a second provider in `RPC_URL_2`;
-- suspicious vouchers. That watchdog depends on the application;
+- a rollups node that is behind or computes other hashes ([issue #5](https://github.com/jplgarcia/watchdog-stack/issues/5));
 - sequencer state.
 
 ## Parameters
@@ -86,6 +123,11 @@ Not covered here:
 | `RPC_MAX_LAG` | no | Blocks behind `RPC_URL_2` before `rpc_behind` (default 5). |
 | `WATCH_INTERVAL` | no | Seconds between `chainwatch` polls (default 30). |
 | `CHAIN_WATCH` | no | `0` turns `chainwatch` off. |
+| `VOUCHER_RULES` | no | The voucher rules file, for example `/rules/vouchers.toml` (Compose mounts `./rules` at `/rules`). Setting it turns the voucher rules on. |
+| `VOUCHER_RULES_TOML` | no | The rules themselves, instead of a file, for a platform where no file can be mounted. |
+| `NODE_RPC_URL` | with the voucher rules | The rollups node's JSON-RPC, `http://` or `https://`, where the outputs are read. |
+| `VOUCHER_INTERVAL` | no | Seconds between polls of the node (default 30). |
+| `VOUCHER_MAX_ALARMS` | no | Alarms per poll (default 20). Further broken rules in the same poll are counted in one more alarm and written to the container's log. |
 
 Other handler variables (`CRISIUM_ALERTS_*`, listed at the top of `handler/crisium_alerts.lua`) pass
 through. The entrypoint fills in four of them:
@@ -114,7 +156,8 @@ volume there and a restart resumes where it stopped. crisium keeps only the newe
 
 The healthcheck (`sentinel/healthcheck.sh`) fails when `status.json` is older than `STATUS_MAX_AGE`. crisium
 rewrites it after every pass, so a stuck process or an unreachable RPC turns the container unhealthy. It
-also fails when `chainwatch.status`, which `chainwatch` rewrites after every poll, is older than that.
+also fails when `chainwatch.status`, which `chainwatch` rewrites after every poll, is older than that, and
+the same for `voucherwatch.status` when the voucher rules run.
 
 ## Versions
 
@@ -225,6 +268,9 @@ fly secrets set -a watchdog-stack-myapp RPC_URL=... APPLICATION=0x... TEMPLATE_U
 fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile -a watchdog-stack-myapp
 ```
 
+For the voucher rules, pass the file's content as a secret, since there is no folder to mount:
+`fly secrets set -a watchdog-stack-myapp NODE_RPC_URL=... VOUCHER_RULES_TOML="$(cat rules/vouchers.toml)"`.
+
 `-a` overrides the `app` name in `fly.toml`. The volume's region must match `primary_region` in that file
 (`iad` there). `fly logs -a watchdog-stack-myapp` follows crisium; the alerts also go to your webhook.
 
@@ -247,10 +293,13 @@ Manager. Run one task per application and never two against the same volume.
 | Path | What |
 |---|---|
 | `Dockerfile` | Image: crisium from the submodule, the emulator release it pins, handler, entrypoint |
-| `sentinel/entrypoint.sh` | Downloads the template, runs the preflight, starts `chainwatch` and crisium |
+| `sentinel/entrypoint.sh` | Downloads the template, runs the preflight, starts `chainwatch`, the voucher rules and crisium |
 | `sentinel/preflight.lua` | Reads the application's template hash; fails on a wrong RPC or address |
-| `sentinel/healthcheck.sh` | Healthy while `status.json` and `chainwatch.status` keep being rewritten |
+| `sentinel/healthcheck.sh` | Healthy while `status.json`, `chainwatch.status` and `voucherwatch.status` keep being rewritten |
 | `sentinel/chainwatch.py`, `sentinel/emit.lua` | RPC head age, second RPC, signer balances; alarms through the handler |
+| `sentinel/voucherwatch.py` | The voucher rules over a rollups node's outputs; alarms through the handler |
+| `rules/vouchers.example.toml` | An example rules file |
+| `test/voucherwatch-test.py` | The voucher rules against a stand-in node, each rule and alarm provoked (needs `lua5.4`, `python3` 3.11 or newer) |
 | `test/chainwatch-test.sh` | `chainwatch` against a local anvil with Dave's state, each alarm provoked (needs foundry, `lua5.4`, `python3`) |
 | `test/build-image.sh` | Builds the image and checks what it carries |
 | `test/e2e-test.sh` | The image as a sentinel against a local anvil: start, inputs, an alarm, a wrong template (needs docker, foundry, `python3`) |
@@ -263,6 +312,17 @@ Manager. Run one task per application and never two against the same volume.
 | `handler/` | The anomaly handler (`crisium_alerts.lua`) and its tests (`sh handler/test.sh`, needs `lua5.4`, `python3`, `curl`) |
 
 ## Tested
+
+2026-12-10, the voucher rules, against a rollups node 2.0.0-beta.1 on Sepolia that serves one application
+with 53 outputs, all of them vouchers calling `transfer` on one ERC-20:
+- **Matching rules:** one allowed destination with one selector, no ETH, and token limits above what the
+  application moves. The 53 outputs were checked with no alarm, and a second run checked none again.
+- **Tight rules:** token limits below the real amounts. Two vouchers over the per-voucher limit and one
+  epoch total were reported, each with its epoch, input and output (log only, no webhook).
+- **In the image:** a sentinel on the same application started with `VOUCHER_RULES_TOML` and
+  `NODE_RPC_URL`, checked the 53 outputs next to crisium and `chainwatch`, and stayed healthy.
+- **Each rule:** `test/voucherwatch-test.py` provokes every rule and alarm against a stand-in node,
+  including the node going down and the node listing another output where one was checked.
 
 2026-12-09, the image built from the `crisium` submodule (crisium 0.1.0 at `9b639fd`, machine-emulator
 `v0.23.0`), on a local anvil (1 s blocks) loaded with Dave `v3.0.0-beta.1`'s state:

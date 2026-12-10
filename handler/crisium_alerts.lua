@@ -56,6 +56,7 @@ local GUARDIAN = { "guardian signers", "operator on-call" }
 local OPERATOR = { "operator on-call" }
 local DEFENDERS = { "defenders on-call (sling operator)" }
 local EMULATOR = { "operator on-call", "emulator team" }
+local APP_TEAM = { "operator on-call", "application developers" }
 local SELF = { "crisium operator" }
 
 -- Every kind in the anomaly table of crisium's doc/design.md.
@@ -204,6 +205,26 @@ local KINDS = {
     chainwatch_ok = {
         severity = "self", recipients = SELF, foreclosure = false,
         summary = "A condition the sentinel reported has cleared.",
+        action = "None.",
+    },
+
+    -- Voucher rules, applied to the outputs a rollups node serves (sentinel/voucherwatch.py).
+    voucher_rule_broken = {
+        severity = "operator", recipients = APP_TEAM, foreclosure = true,
+        summary = "A voucher breaks one of the application's voucher rules.",
+        action = "It cannot be executed before its epoch is accepted. Until then, check it with the "
+            .. "application's developers: the rules are limits, so either the voucher is wrong or the rules "
+            .. "are out of date.",
+    },
+    voucher_source_failed = {
+        severity = "operator", recipients = OPERATOR, foreclosure = false,
+        summary = "The voucher rules cannot read the outputs from the rollups node: no voucher is checked "
+            .. "until they can.",
+        action = "Check the node and its JSON-RPC (NODE_RPC_URL).",
+    },
+    voucherwatch_ok = {
+        severity = "self", recipients = SELF, foreclosure = false,
+        summary = "The voucher rules read the node's outputs again.",
         action = "None.",
     },
 }
