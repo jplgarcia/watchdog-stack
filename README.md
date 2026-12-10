@@ -97,13 +97,47 @@ Not covered here:
 - a rollups node that is behind or computes other hashes ([issue #5](https://github.com/jplgarcia/watchdog-stack/issues/5));
 - sequencer state.
 
+## The template
+
+The template is the application's machine as it was deployed: a stored machine (the directory with
+`config.json`), stopped at its first yield and waiting for its first input. Its hash is what the
+application contract returns from `getTemplateHash()`. crisium starts epoch 0 from it, so it needs that
+exact machine.
+
+`TEMPLATE_URL` is a `.tar.gz` of that directory, with the machine at the archive's root or in one
+directory inside it:
+
+```bash
+cartesi-machine-stored-hash template     # must print the application's getTemplateHash()
+tar -czf template.tar.gz -C template .
+sha256sum template.tar.gz                # TEMPLATE_SHA256
+```
+
+Whoever deployed the application has this machine, because its hash was an argument of the deployment.
+The simplest arrangement is that they publish the tarball once, next to the application's address, and
+every sentinel, validator and auditor uses the same file. Where it is hosted does not matter: a machine
+with another hash stops the container at start.
+
+**A machine stored at cycle 0 is not the template.** Some applications read deployment data (an address,
+a token) at their first boot. They release one machine stored at cycle 0 and derive one template for each
+deployment from it: load it, replace the range that holds the deployment data, run it to its first yield
+and store it. Give the sentinel the derived machine. The cycle-0 machine has another hash, and the
+container stops with "TEMPLATE_URL is not this application's template".
+
+There are three ways to hand the tarball over:
+- **A URL:** `TEMPLATE_URL=https://...`. This works on every platform.
+- **A mounted file:** with Docker Compose, put it in `./template` (mounted at `/template`) and set
+  `TEMPLATE_URL=file:///template/<file>.tar.gz`.
+- **Inside the image:** for a platform that mounts no folders, when the tarball has no URL. See
+  "The template inside the image" under "Fly.io".
+
 ## Parameters
 
 | Variable | Required | Meaning |
 |---|---|---|
 | `RPC_URL` | yes | Ethereum JSON-RPC, `http://` or `https://`. It must serve `eth_getLogs` and `finalized` blocks. crisium's own client speaks plain HTTP only, so for `https://` the container runs a local TLS proxy (`sentinel/rpc-proxy.py`) that verifies the provider's certificate and never logs the URL. |
 | `APPLICATION` | yes | The application contract. Its consensus, tournament factory and template hash are read from it. |
-| `TEMPLATE_URL` | yes | A `.tar.gz` of the application's stored template machine (the directory with `config.json`), published by the application team. For a tarball that is not published, put it in `./template` (mounted at `/template`) and use `file:///template/<file>.tar.gz`. |
+| `TEMPLATE_URL` | yes | A `.tar.gz` of the application's template, as an `https://`, `http://` or `file://` URL. See "The template". |
 | `TEMPLATE_SHA256` | recommended | The tarball's SHA-256. If it differs, the container stops before running anything. |
 | `LABEL` | no | Name in logs and alerts (default `sentinel`). |
 | `CRISIUM_ALERTS_WEBHOOK` | no | Discord or Slack webhook. If empty, alerts go to the log only. Keep it in a secret, not in a file under version control. |
@@ -143,12 +177,14 @@ through. The entrypoint fills in four of them:
    Its `MARCHID` must be this image's emulator's (23 for v0.23.0). A template built for another release
    stops the container with both values.
 2. **Preflight** (`sentinel/preflight.lua`). It reads the application's `getTemplateHash()`. A wrong
-   `RPC_URL` or `APPLICATION` stops the container here, with one line that says which.
+   `RPC_URL` or `APPLICATION` stops the container here, with one line that says which. It then computes
+   the template's hash from its contents. A template that is not the application's stops the container
+   with both hashes ("TEMPLATE_URL is not this application's template"), and the message says so when
+   the machine is not waiting for its first input, as a machine stored at cycle 0 is not.
 3. **crisium.** It checks the emulator's uarch against the on-chain verifier and stores the epoch-0
-   checkpoint from the template. A template whose hash is not the application's stops it ("the template
-   machine does not have the expected hash"). It then replays from epoch 0 until it reaches the chain. On
-   an application with many epochs this first catch-up takes a while; the healthcheck's start period is
-   30 minutes.
+   checkpoint from the template, which it checks against the application again. It then replays from
+   epoch 0 until it reaches the chain. On an application with many epochs this first catch-up takes a
+   while; the healthcheck's start period is 30 minutes.
 
 Everything it keeps lives in `/data` (template, checkpoints, state, `alerts.jsonl`, `status.json`). Mount a
 volume there and a restart resumes where it stopped. crisium keeps only the newest finished epoch's files
@@ -246,37 +282,61 @@ the first start caught up in about 5 minutes, the data volume took about 6 GB (e
 
 ## Fly.io
 
-`deploy/fly/fly.toml` is one Fly app per monitored application, with a volume at `/data`.
-
-There is no image to build or push beforehand. `fly deploy` sends this folder to Fly's remote builder,
-which builds the `Dockerfile` there, so you need neither Docker nor a registry on your machine. Run every
-command from the repository root, in a clone that has its submodule: the image installs crisium from
-`crisium/`.
+One Fly app per monitored application, with a volume at `/data`. Fly pulls the released image, so there
+is nothing to build and no clone is needed, only `deploy/fly/fly.toml`. Replace `vX.Y.Z` with a release
+and `watchdog-stack-myapp` with your app's name:
 
 ```bash
-git clone --recurse-submodules https://github.com/jplgarcia/watchdog-stack.git
-cd watchdog-stack
-```
-
-Then, once per monitored application (`watchdog-stack-myapp` is an example name):
-
-```bash
+curl -fsSLO https://raw.githubusercontent.com/jplgarcia/watchdog-stack/vX.Y.Z/deploy/fly/fly.toml
 fly apps create watchdog-stack-myapp
 fly volumes create sentinel_data --size 20 --region iad -a watchdog-stack-myapp
-fly secrets set -a watchdog-stack-myapp RPC_URL=... APPLICATION=0x... TEMPLATE_URL=... \
+fly secrets set -a watchdog-stack-myapp RPC_URL=... APPLICATION=0x... TEMPLATE_URL=https://... \
     TEMPLATE_SHA256=... CRISIUM_ALERTS_WEBHOOK=...
-fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile -a watchdog-stack-myapp
+fly deploy --config fly.toml --image ghcr.io/jplgarcia/watchdog-stack:vX.Y.Z -a watchdog-stack-myapp
 ```
 
-For the voucher rules, pass the file's content as a secret, since there is no folder to mount:
-`fly secrets set -a watchdog-stack-myapp NODE_RPC_URL=... VOUCHER_RULES_TOML="$(cat rules/vouchers.toml)"`.
+Fly mounts no folders, so:
+- **Template:** `TEMPLATE_URL` is an `https://` URL, or the tarball goes inside the image (below).
+- **Voucher rules:** pass the file's content as a secret:
+  `fly secrets set -a watchdog-stack-myapp NODE_RPC_URL=... VOUCHER_RULES_TOML="$(cat rules/vouchers.toml)"`.
 
 `-a` overrides the `app` name in `fly.toml`. The volume's region must match `primary_region` in that file
 (`iad` there). `fly logs -a watchdog-stack-myapp` follows crisium; the alerts also go to your webhook.
-
 The sentinel serves no ports, so the Fly config has no services. Adjust the region and the VM size in
-`fly.toml`. On Fly, the path up to crisium's start ran (see "Tested"); a full run there still needs an
-application built for emulator v0.23.0 on a public network.
+`fly.toml`.
+
+### The template inside the image
+
+When the template has no URL, put the tarball in the image. In a folder with `fly.toml` and
+`template.tar.gz`, write this `Dockerfile`:
+
+```dockerfile
+FROM ghcr.io/jplgarcia/watchdog-stack:vX.Y.Z
+COPY template.tar.gz /template.tar.gz
+ENV TEMPLATE_URL=file:///template.tar.gz
+```
+
+Deploy from that folder without `--image`, and leave `TEMPLATE_URL` out of the secrets:
+
+```bash
+fly deploy --config fly.toml -a watchdog-stack-myapp
+```
+
+Fly's remote builder builds the image, so you need neither Docker nor a registry. For a new release,
+change the tag in `FROM` and deploy again.
+
+### A build from a clone
+
+To run a commit that has no release, deploy from the repository root, in a clone that has its submodule
+(the image installs crisium from `crisium/`):
+
+```bash
+git clone --recurse-submodules https://github.com/jplgarcia/watchdog-stack.git && cd watchdog-stack
+fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile -a watchdog-stack-myapp
+```
+
+See "Tested" for what ran on Fly: the build from a clone did, up to crisium's start. The two ways above
+that use the released image were not run on Fly.
 
 ## Other platforms
 
@@ -294,7 +354,7 @@ Manager. Run one task per application and never two against the same volume.
 |---|---|
 | `Dockerfile` | Image: crisium from the submodule, the emulator release it pins, handler, entrypoint |
 | `sentinel/entrypoint.sh` | Downloads the template, runs the preflight, starts `chainwatch`, the voucher rules and crisium |
-| `sentinel/preflight.lua` | Reads the application's template hash; fails on a wrong RPC or address |
+| `sentinel/preflight.lua` | Reads the application's template hash and checks the template against it; fails on a wrong RPC, address or template |
 | `sentinel/healthcheck.sh` | Healthy while `status.json`, `chainwatch.status` and `voucherwatch.status` keep being rewritten |
 | `sentinel/chainwatch.py`, `sentinel/emit.lua` | RPC head age, second RPC, signer balances; alarms through the handler |
 | `sentinel/voucherwatch.py` | The voucher rules over a rollups node's outputs; alarms through the handler |
@@ -312,6 +372,19 @@ Manager. Run one task per application and never two against the same volume.
 | `handler/` | The anomaly handler (`crisium_alerts.lua`) and its tests (`sh handler/test.sh`, needs `lua5.4`, `python3`, `curl`) |
 
 ## Tested
+
+2026-12-10, the template check, on Sepolia, against an application that derives its template for each
+deployment from a machine stored at cycle 0:
+- **Cycle-0 machine as the template:** the container stopped. With the `v0.1.0-rc.2` image the stop was
+  crisium's assertion ("initial machine is not waiting on an rx-accepted manual yield") and a stack
+  trace. With the preflight's check it is one line with both hashes, and a second line that says the
+  machine is not waiting for its first input.
+- **Derived template:** the check passed in about a second, crisium started and processed the inputs, and
+  a restart did not repeat the check.
+- **Template inside the image:** the three-line `Dockerfile` of the Fly.io section, built with Docker on
+  a laptop from the `v0.1.0-rc.2` image, started and processed inputs. It was not deployed on Fly.
+- **Another application's template:** `test/e2e-test.sh` expects the preflight's line where it expected
+  crisium's.
 
 2026-12-10, the voucher rules, against a rollups node 2.0.0-beta.1 on Sepolia that serves one application
 with 53 outputs, all of them vouchers calling `transfer` on one ERC-20:
